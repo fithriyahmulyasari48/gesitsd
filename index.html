@@ -1,0 +1,1746 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { 
+  BookOpen, Sparkles, FileText, Settings, Award, Edit3, Trash2, 
+  RefreshCw, Download, Printer, Save, History, Plus, Check, 
+  AlertCircle, Moon, Sun, Upload, ChevronRight, CheckCircle2,
+  FileCheck, HelpCircle, Eye, EyeOff, LayoutGrid, Info
+} from 'lucide-react';
+
+// === CONFIGURATION & INITIAL STATE ===
+const API_KEY = ""; // Dynamic API key injection
+const GEMINI_MODEL = "gemini-2.5-flash-preview-09-2025";
+
+const MAPEL_OPTIONS = [
+  "Pendidikan Pancasila",
+  "Bahasa Indonesia",
+  "Matematika",
+  "IPAS (Ilmu Pengetahuan Alam dan Sosial)",
+  "Seni Rupa",
+  "PJOK",
+  "Bahasa Inggris",
+  "Bahasa Jawa",
+  "Pendidikan Agama Islam"
+];
+
+const KELAS_OPTIONS = [
+  { value: "1", label: "Kelas 1 (Fase A)", PG_Options: ["A", "B", "C"] },
+  { value: "2", label: "Kelas 2 (Fase A)", PG_Options: ["A", "B", "C"] },
+  { value: "3", label: "Kelas 3 (Fase B)", PG_Options: ["A", "B", "C", "D"] },
+  { value: "4", label: "Kelas 4 (Fase B)", PG_Options: ["A", "B", "C", "D"] },
+  { value: "5", label: "Kelas 5 (Fase C)", PG_Options: ["A", "B", "C", "D"] },
+  { value: "6", label: "Kelas 6 (Fase C)", PG_Options: ["A", "B", "C", "D"] }
+];
+
+const DEFAULT_TP_TEMPLATES = {
+  "Matematika": "Peserta didik mampu menghitung luas persegi dan persegi panjang.\nPeserta didik mampu memecahkan masalah kontekstual berkaitan keliling bangun datar.",
+  "IPAS (Ilmu Pengetahuan Alam dan Sosial)": "Peserta didik mampu mengidentifikasi tahapan siklus air dan dampaknya bagi bumi.\nPeserta didik mampu menjelaskan peran matahari dalam siklus hidrologi.",
+  "Bahasa Indonesia": "Peserta didik mampu menemukan ide pokok paragraf dari teks informasional.\nPeserta didik mampu membedakan kalimat fakta dan opini dalam bacaan.",
+  "Pendidikan Pancasila": "Peserta didik mampu mengidentifikasi penerapan sila-sila Pancasila dalam kehidupan sehari-hari di sekolah.\nPeserta didik mampu menjelaskan aturan di rumah dan di sekolah."
+};
+
+export default function App() {
+  // --- UI & Theme States ---
+  const [darkMode, setDarkMode] = useState(false);
+  const [activeTab, setActiveTab] = useState('generator');
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generationProgress, setGenerationProgress] = useState(0);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
+
+  // --- School Identity State ---
+  const [schoolIdentity, setSchoolIdentity] = useState({
+    namaSekolah: "SD Negeri Merdeka Belajar",
+    namaGuru: "Fithriyah Mulyasari, M.Pd.",
+    nip: "1989xxxxxxxxxxxxx",
+    tahunAjaran: "2025/2026",
+    logoUrl: "" 
+  });
+  const fileInputRef = useRef(null);
+
+  // --- Generator Input States ---
+  const [jenisSumatif, setJenisSumatif] = useState("Sumatif Akhir Bab");
+  const [kelas, setKelas] = useState("4");
+  const [mapel, setMapel] = useState("IPAS (Ilmu Pengetahuan Alam dan Sosial)");
+  const [tujuanPembelajaran, setTujuanPembelajaran] = useState(DEFAULT_TP_TEMPLATES["IPAS (Ilmu Pengetahuan Alam dan Sosial)"]);
+  
+  // Question Type Allocation
+  const [numPG, setNumPG] = useState(5);
+  const [numIsian, setNumIsian] = useState(3);
+  const [numUraian, setNumUraian] = useState(2);
+
+  // Cognitive Level Distribution
+  const [lotsCount, setLotsCount] = useState(3);
+  const [motsCount, setMotsCount] = useState(4);
+  const [hotsCount, setHotsCount] = useState(3);
+
+  const totalQuestions = numPG + numIsian + numUraian;
+
+  // Sync cognitive levels when total questions change
+  useEffect(() => {
+    const lots = Math.floor(totalQuestions * 0.3);
+    const hots = Math.floor(totalQuestions * 0.3);
+    const mots = totalQuestions - lots - hots;
+    setLotsCount(lots);
+    setMotsCount(mots);
+    setHotsCount(hots);
+  }, [numPG, numIsian, numUraian]);
+
+  // Sync TP Template on Mapel change
+  const handleMapelChange = (selectedMapel) => {
+    setMapel(selectedMapel);
+    if (DEFAULT_TP_TEMPLATES[selectedMapel]) {
+      setTujuanPembelajaran(DEFAULT_TP_TEMPLATES[selectedMapel]);
+    } else {
+      setTujuanPembelajaran(`Peserta didik mampu memahami kompetensi dasar pada mata pelajaran ${selectedMapel}.`);
+    }
+  };
+
+  // --- Output / Edited Result State ---
+  const [generatedData, setGeneratedData] = useState(null);
+  const [activeResultSubTab, setActiveResultSubTab] = useState('soal');
+
+  // --- History State ---
+  const [historyList, setHistoryList] = useState([]);
+
+  // Load history from localStorage if any
+  useEffect(() => {
+    const saved = localStorage.getItem('sumatif_generator_history');
+    if (saved) {
+      try {
+        setHistoryList(JSON.parse(saved));
+      } catch (e) {
+        console.error("Gagal memuat riwayat", e);
+      }
+    }
+  }, []);
+
+  const saveToHistory = (data) => {
+    const updated = [data, ...historyList].slice(0, 15);
+    setHistoryList(updated);
+    localStorage.setItem('sumatif_generator_history', JSON.stringify(updated));
+  };
+
+  const deleteHistoryItem = (id, e) => {
+    e.stopPropagation();
+    const updated = historyList.filter(item => item.id !== id);
+    setHistoryList(updated);
+    localStorage.setItem('sumatif_generator_history', JSON.stringify(updated));
+    showToast("Riwayat berhasil dihapus!");
+  };
+
+  const loadHistoryItem = (item) => {
+    setGeneratedData(item.payload);
+    setJenisSumatif(item.meta.jenisSumatif);
+    setKelas(item.meta.kelas);
+    setMapel(item.meta.mapel);
+    setTujuanPembelajaran(item.meta.tujuanPembelajaran);
+    setNumPG(item.meta.numPG);
+    setNumIsian(item.meta.numIsian);
+    setNumUraian(item.meta.numUraian);
+    setActiveTab('generator');
+    showToast("Berhasil memuat data dari riwayat!");
+  };
+
+  // Toast Helpers
+  const showToast = (msg, type = "success") => {
+    if (type === "success") {
+      setSuccessMessage(msg);
+      setTimeout(() => setSuccessMessage(""), 4000);
+    } else {
+      setErrorMessage(msg);
+      setTimeout(() => setErrorMessage(""), 5000);
+    }
+  };
+
+  // Handle school logo upload
+  const handleLogoUpload = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setSchoolIdentity({
+          ...schoolIdentity,
+          logoUrl: reader.result
+        });
+        showToast("Logo sekolah berhasil diunggah!");
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  // --- CLEANUP AWALAN HURUF / ANGKA PILIHAN GANDA (Mencegah Dobel Huruf Opsi) ---
+  const sanitizeChoiceText = (text) => {
+    if (!text) return "";
+    // Menghilangkan format awalan seperti "A. ", "B. ", "C. ", "D. ", "A) ", "a. ", "1. ", dll.
+    return text.replace(/^[A-Da-d1-4][\.\)\s-]+\s*/, "").trim();
+  };
+
+  // --- SORT PG CHOICES & RE-MAP KUNCI JAWABAN (Sesuai Kaidah Asesmen) ---
+  const sortChoicesAndRemapKey = (choicesList, currentKey, allowedOptions) => {
+    if (!choicesList || choicesList.length === 0) return { choices: [], key: currentKey };
+
+    // Bersihkan semua opsi terlebih dahulu agar tidak ada awalan dobel
+    const sanitizedChoices = choicesList.slice(0, allowedOptions.length).map(c => sanitizeChoiceText(c));
+
+    // Ambil jawaban benar yang asli (teks) berdasarkan kunci huruf sebelum diurutkan
+    const originalKeyIdx = allowedOptions.indexOf(currentKey.trim().toUpperCase());
+    const correctText = originalKeyIdx !== -1 ? sanitizedChoices[originalKeyIdx] : sanitizedChoices[0];
+
+    // Cek apakah seluruh opsi adalah angka (bilangan numerik)
+    const isAllNumeric = sanitizedChoices.every(opt => {
+      const cleaned = opt.replace(/[^\d\.,-]/g, '').replace(',', '.');
+      return !isNaN(parseFloat(cleaned)) && cleaned !== '';
+    });
+
+    const sortedChoices = [...sanitizedChoices];
+    if (isAllNumeric) {
+      sortedChoices.sort((a, b) => {
+        const valA = parseFloat(a.replace(/[^\d\.,-]/g, '').replace(',', '.')) || 0;
+        const valB = parseFloat(b.replace(/[^\d\.,-]/g, '').replace(',', '.')) || 0;
+        return valA - valB;
+      });
+    } else {
+      // Urutkan dari kata/kalimat terpendek ke yang terpanjang
+      sortedChoices.sort((a, b) => a.length - b.length);
+    }
+
+    // Tentukan indeks huruf baru untuk kunci jawaban
+    const newCorrectIdx = sortedChoices.indexOf(correctText);
+    const remappedKey = newCorrectIdx !== -1 && newCorrectIdx < allowedOptions.length 
+      ? allowedOptions[newCorrectIdx] 
+      : allowedOptions[0];
+
+    return { sortedChoices, remappedKey };
+  };
+
+  // --- AI INTEGRATION: Call Gemini API ---
+  const callGeminiWithRetry = async (promptText, systemInstruction = "", retries = 5, delay = 1000) => {
+    const payload = {
+      contents: [{ parts: [{ text: promptText }] }],
+      systemInstruction: { parts: [{ text: systemInstruction }] },
+      generationConfig: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            soalList: {
+              type: "ARRAY",
+              description: "Daftar butir soal sumatif",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  id: { type: "STRING" },
+                  nomor: { type: "INTEGER" },
+                  jenis: { type: "STRING", description: "PG, ISIAN, or URAIAN" },
+                  levelKognitif: { type: "STRING", description: "LOTS, MOTS, or HOTS" },
+                  tujuanPembelajaran: { type: "STRING" },
+                  materi: { type: "STRING" },
+                  indikatorSoal: { type: "STRING" },
+                  stimulusText: { type: "STRING", description: "Teks stimulus pendukung cerita/konteks" },
+                  stimulusImagePlaceholder: { type: "STRING", description: "Saran visual rinci untuk guru membuat gambar/tabel pendukung" },
+                  pertanyaan: { type: "STRING" },
+                  pilihanJawaban: {
+                    type: "ARRAY",
+                    description: "Hanya untuk jenis PG. Masukkan opsi polos tanpa awalan huruf seperti 'A. ' atau 'B. '",
+                    items: { type: "STRING" }
+                  },
+                  kunciJawaban: { type: "STRING", description: "Kunci jawaban." },
+                  skorMaksimal: { type: "INTEGER" },
+                  rubrikPenilaian: {
+                    type: "ARRAY",
+                    description: "Kriteria penilaian mendalam.",
+                    items: {
+                      type: "OBJECT",
+                      properties: {
+                        kriteria: { type: "STRING" },
+                        skor: { type: "INTEGER" }
+                      }
+                    }
+                  }
+                },
+                required: ["id", "nomor", "jenis", "levelKognitif", "tujuanPembelajaran", "materi", "indikatorSoal", "pertanyaan", "kunciJawaban", "skorMaksimal"]
+              }
+            },
+            validasiKualitas: {
+              type: "OBJECT",
+              properties: {
+                kesesuaianKurikulum: { type: "STRING" },
+                keterbacaanBahasa: { type: "STRING" },
+                kualitasDistraktor: { type: "STRING" },
+                rekomendasiUmum: { type: "STRING" }
+              }
+            }
+          },
+          required: ["soalList", "validasiKualitas"]
+        }
+      }
+    };
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${API_KEY}`;
+
+    for (let i = 0; i < retries; i++) {
+      try {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(payload)
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP Error Status: ${response.status}`);
+        }
+
+        const jsonResult = await response.json();
+        const textResponse = jsonResult.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (textResponse) {
+          return JSON.parse(textResponse);
+        } else {
+          throw new Error("Format respons Gemini tidak valid atau kosong");
+        }
+      } catch (err) {
+        if (i === retries - 1) throw err;
+        await new Promise(resolve => setTimeout(resolve, delay * Math.pow(2, i)));
+      }
+    }
+  };
+
+  const handleGenerate = async () => {
+    setIsGenerating(true);
+    setGenerationProgress(10);
+    setErrorMessage("");
+
+    const optionsPG = KELAS_OPTIONS.find(k => k.value === kelas)?.PG_Options || ["A", "B", "C"];
+    
+    const systemPrompt = `Anda adalah pakar kurikulum Merdeka dan penyusun instrumen penilaian asesmen nasional SD dari Kementerian Pendidikan Indonesia.
+Tugas Anda adalah merumuskan butir-butir soal Sumatif SD yang komunikatif, tidak ambigu, ramah anak, kontekstual Indonesia, tidak mengandung SARA, serta memiliki kualitas pengecoh yang berfungsi optimal.
+Anda harus mematuhi struktur data JSON yang ketat.`;
+
+    const userPrompt = `Buatkan soal Sumatif dengan kriteria berikut:
+- Jenis Sumatif: ${jenisSumatif}
+- Kelas: ${kelas} SD
+- Mata Pelajaran: ${mapel}
+- Tujuan Pembelajaran utama yang wajib dijadikan acuan:
+${tujuanPembelajaran}
+
+Rincian Jumlah & Jenis Soal:
+- Pilihan Ganda: ${numPG} butir (Sediakan pilihan jawaban sebanyak: ${optionsPG.length} opsi [${optionsPG.join(', ')}])
+- Isian Singkat: ${numIsian} butir
+- Uraian: ${numUraian} butir
+Total Soal: ${totalQuestions} butir.
+
+Rincian Level Kognitif:
+- LOTS (Mengingat, Mengidentifikasi, Menyebutkan): ${lotsCount} butir
+- MOTS (Membandingkan, Mengelompokkan, Menjelaskan): ${motsCount} butir
+- HOTS (Menganalisis, Menyimpulkan, Memecahkan masalah kontekstual): ${hotsCount} butir
+
+ATURAN STIMULUS SOAL:
+Setiap soal WAJIB dibekali stimulus seperti teks bacaan cerita harian pendek, situasi kontekstual, atau deskripsi tabel/diagram sederhana sehingga relevan bagi murid SD di Indonesia.
+Sediakan 'stimulusImagePlaceholder' berupa instruksi/deskripsi visual yang sangat rinci tentang diagram, bentuk geometri, atau tabel penunjang soal yang harus digambar guru nantinya.
+
+ATURAN PILIHAN JAWABAN:
+Sediakan persis ${optionsPG.length} opsi jawaban. Jangan sertakan awalan huruf seperti "A. ", "B. " di dalam teks pilihan ganda pilihanJawaban. Tulis isi atau substansi jawabannya secara polos langsung.`;
+
+    try {
+      setGenerationProgress(30);
+      const result = await callGeminiWithRetry(userPrompt, systemPrompt);
+      setGenerationProgress(80);
+
+      if (result && result.soalList) {
+        // Post-process to ensure correct ID, numbering, and robust PG sorting
+        const processedSoal = result.soalList.map((item, idx) => {
+          let updatedItem = {
+            ...item,
+            id: item.id || `q_${Date.now()}_${idx}`,
+            nomor: idx + 1
+          };
+
+          if (updatedItem.jenis === 'PG' && updatedItem.pilihanJawaban) {
+            // Urutkan pilihan ganda sesuai aturan panjang teks atau besaran angka numerik
+            const { sortedChoices, remappedKey } = sortChoicesAndRemapKey(
+              updatedItem.pilihanJawaban,
+              updatedItem.kunciJawaban,
+              optionsPG
+            );
+            updatedItem.pilihanJawaban = sortedChoices;
+            updatedItem.kunciJawaban = remappedKey;
+          }
+
+          return updatedItem;
+        });
+
+        const finalData = {
+          soalList: processedSoal,
+          validasiKualitas: result.validasiKualitas || {
+            kesesuaianKurikulum: "Sesuai dengan standar capaian pembelajaran Kurikulum Merdeka.",
+            keterbacaanBahasa: "Bahasa komunikatif dan sesuai rentang umur kelas SD.",
+            kualitasDistraktor: "Pengecoh homogen dan berfungsi dengan baik.",
+            rekomendasiUmum: "Siap digunakan untuk asesmen sumatif harian/akhir semester."
+          }
+        };
+
+        setGeneratedData(finalData);
+        setGenerationProgress(100);
+        showToast("Soal berhasil digenerate otomatis oleh AI!");
+
+        saveToHistory({
+          id: `hist_${Date.now()}`,
+          timestamp: new Date().toLocaleString('id-ID'),
+          meta: {
+            jenisSumatif,
+            kelas,
+            mapel,
+            tujuanPembelajaran,
+            numPG,
+            numIsian,
+            numUraian,
+            totalQuestions
+          },
+          payload: finalData
+        });
+      } else {
+        throw new Error("Gagal mengekstrak struktur soal dari AI. Silakan coba kembali.");
+      }
+    } catch (err) {
+      console.error(err);
+      setErrorMessage(`Terjadi kesalahan saat menghubungi AI: ${err.message}. Pastikan jaringan internet stabil.`);
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  // --- REGENERATE PER QUESTION ITEM ---
+  const handleRegenerateItem = async (targetId) => {
+    const targetIndex = generatedData.soalList.findIndex(s => s.id === targetId);
+    if (targetIndex === -1) return;
+    
+    const targetItem = generatedData.soalList[targetIndex];
+    showToast(`Meregenerasi soal nomor ${targetItem.nomor}...`);
+
+    const optionsPG = KELAS_OPTIONS.find(k => k.value === kelas)?.PG_Options || ["A", "B", "C"];
+    const systemPrompt = `Anda adalah ahli pembuat soal kurikulum Merdeka SD. Buat satu butir soal pengganti dengan format JSON persis seperti satu elemen soalList.`;
+    const userPrompt = `Buatkan satu (1) butir soal pengganti untuk Kelas ${kelas} SD, Mata Pelajaran ${mapel}.
+Spesifikasi Soal Pengganti:
+- Jenis Soal: ${targetItem.jenis}
+- Level Kognitif: ${targetItem.levelKognitif}
+- Acuan Tujuan Pembelajaran: ${targetItem.tujuanPembelajaran}
+- Sediakan 'stimulusImagePlaceholder' yang informatif.
+- Berikan ${optionsPG.length} pilihan ganda tanpa awalan huruf "A. " atau "B. " di dalam nilai array pilihanJawaban.`;
+
+    try {
+      const singlePayload = {
+        contents: [{ parts: [{ text: userPrompt }] }],
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        generationConfig: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: "OBJECT",
+            properties: {
+              id: { type: "STRING" },
+              nomor: { type: "INTEGER" },
+              jenis: { type: "STRING" },
+              levelKognitif: { type: "STRING" },
+              tujuanPembelajaran: { type: "STRING" },
+              materi: { type: "STRING" },
+              indikatorSoal: { type: "STRING" },
+              stimulusText: { type: "STRING" },
+              stimulusImagePlaceholder: { type: "STRING" },
+              pertanyaan: { type: "STRING" },
+              pilihanJawaban: { type: "ARRAY", items: { type: "STRING" } },
+              kunciJawaban: { type: "STRING" },
+              skorMaksimal: { type: "INTEGER" },
+              rubrikPenilaian: {
+                type: "ARRAY",
+                items: {
+                  type: "OBJECT",
+                  properties: {
+                    kriteria: { type: "STRING" },
+                    skor: { type: "INTEGER" }
+                  }
+                }
+              }
+            },
+            required: ["id", "jenis", "levelKognitif", "tujuanPembelajaran", "materi", "indikatorSoal", "pertanyaan", "kunciJawaban", "skorMaksimal"]
+          }
+        }
+      };
+
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${API_KEY}`;
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(singlePayload)
+      });
+
+      if (!response.ok) throw new Error("Gagal memanggil API regenerasi.");
+
+      const jsonResult = await response.json();
+      const textResponse = jsonResult.candidates?.[0]?.content?.parts?.[0]?.text;
+      
+      if (textResponse) {
+        let newItem = JSON.parse(textResponse);
+        newItem.id = targetId;
+        newItem.nomor = targetItem.nomor;
+
+        if (newItem.jenis === 'PG' && newItem.pilihanJawaban) {
+          const { sortedChoices, remappedKey } = sortChoicesAndRemapKey(
+            newItem.pilihanJawaban,
+            newItem.kunciJawaban,
+            optionsPG
+          );
+          newItem.pilihanJawaban = sortedChoices;
+          newItem.kunciJawaban = remappedKey;
+        }
+
+        const updatedList = [...generatedData.soalList];
+        updatedList[targetIndex] = newItem;
+
+        setGeneratedData({
+          ...generatedData,
+          soalList: updatedList
+        });
+        showToast(`Soal nomor ${targetItem.nomor} berhasil diregenerasi!`);
+      }
+    } catch (e) {
+      console.error(e);
+      showToast("Gagal meregenerasi butir soal.", "error");
+    }
+  };
+
+  // --- REGENERATE STIMULUS ONLY ---
+  const handleRegenerateStimulus = async (targetId) => {
+    const targetIndex = generatedData.soalList.findIndex(s => s.id === targetId);
+    if (targetIndex === -1) return;
+    const targetItem = generatedData.soalList[targetIndex];
+
+    showToast(`Memperbarui stimulus untuk nomor ${targetItem.nomor}...`);
+
+    const prompt = `Berikan stimulus teks baru bertema Indonesia/SD kontekstual yang relevan untuk pertanyaan ini: "${targetItem.pertanyaan}". Berikan juga deskripsi instruksi gambar/ilustrasi yang segar.
+Hasilkan JSON: {"stimulusText": "...", "stimulusImagePlaceholder": "..."}`;
+
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${API_KEY}`;
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: "OBJECT",
+              properties: {
+                stimulusText: { type: "STRING" },
+                stimulusImagePlaceholder: { type: "STRING" }
+              },
+              required: ["stimulusText", "stimulusImagePlaceholder"]
+            }
+          }
+        })
+      });
+
+      if (response.ok) {
+        const jsonResult = await response.json();
+        const textResponse = jsonResult.candidates?.[0]?.content?.parts?.[0]?.text;
+        const res = JSON.parse(textResponse);
+
+        const updatedList = [...generatedData.soalList];
+        updatedList[targetIndex] = {
+          ...targetItem,
+          stimulusText: res.stimulusText,
+          stimulusImagePlaceholder: res.stimulusImagePlaceholder
+        };
+
+        setGeneratedData({
+          ...generatedData,
+          soalList: updatedList
+        });
+        showToast(`Stimulus nomor ${targetItem.nomor} diperbarui!`);
+      }
+    } catch (e) {
+      console.error(e);
+      showToast("Gagal memperbarui stimulus.", "error");
+    }
+  };
+
+  // --- IN-PLACE MANUAL EDIT HANDLERS ---
+  const handleEditQuestion = (id, field, value) => {
+    const updatedList = generatedData.soalList.map(item => {
+      if (item.id === id) {
+        return { ...item, [field]: value };
+      }
+      return item;
+    });
+    setGeneratedData({ ...generatedData, soalList: updatedList });
+  };
+
+  const handleEditPGChoice = (questionId, optionIndex, value) => {
+    const updatedList = generatedData.soalList.map(item => {
+      if (item.id === questionId) {
+        const newOptions = [...item.pilihanJawaban];
+        newOptions[optionIndex] = sanitizeChoiceText(value);
+        return { ...item, pilihanJawaban: newOptions };
+      }
+      return item;
+    });
+    setGeneratedData({ ...generatedData, soalList: updatedList });
+  };
+
+  const handleEditRubrik = (questionId, rubrikIndex, field, value) => {
+    const updatedList = generatedData.soalList.map(item => {
+      if (item.id === questionId) {
+        const newRubrik = [...item.rubrikPenilaian];
+        newRubrik[rubrikIndex] = {
+          ...newRubrik[rubrikIndex],
+          [field]: field === 'skor' ? parseInt(value) || 0 : value
+        };
+        return { ...item, rubrikPenilaian: newRubrik };
+      }
+      return item;
+    });
+    setGeneratedData({ ...generatedData, soalList: updatedList });
+  };
+
+  const handleDeleteQuestion = (id) => {
+    const updatedList = generatedData.soalList.filter(item => item.id !== id)
+      .map((item, idx) => ({ ...item, nomor: idx + 1 }));
+    setGeneratedData({ ...generatedData, soalList: updatedList });
+    showToast("Soal berhasil dihapus!");
+  };
+
+  // --- EXPORT & PRINT METHODS ---
+  const triggerPrint = (formatType) => {
+    const styleId = "dynamic-print-page-style";
+    let styleEl = document.getElementById(styleId);
+    if (!styleEl) {
+      styleEl = document.createElement("style");
+      styleEl.id = styleId;
+      document.head.appendChild(styleEl);
+    }
+
+    if (formatType === 'landscape') {
+      styleEl.innerHTML = `
+        @media print {
+          @page {
+            size: A4 landscape !important;
+            margin: 2cm !important;
+          }
+          body {
+            background-color: white !important;
+            color: black !important;
+          }
+        }
+      `;
+    } else {
+      styleEl.innerHTML = `
+        @media print {
+          @page {
+            size: A4 portrait !important;
+            margin: 2cm !important;
+          }
+          body {
+            background-color: white !important;
+            color: black !important;
+          }
+        }
+      `;
+    }
+    
+    setTimeout(() => {
+      window.print();
+    }, 150);
+  };
+
+  const downloadFakeDocx = (filename, contentHtml, isLandscape = false) => {
+    const orientation = isLandscape ? "landscape" : "portrait";
+    const header = "<html xmlns:o='urn:schemas-microsoft-com:office:office' "+
+          "xmlns:w='urn:schemas-microsoft-com:office:word' "+
+          "xmlns='http://www.w3.org/TR/REC-html40'>"+
+          "<head><title>Dokumen</title><meta charset='utf-8'><style>"+
+          `body { font-family: 'Arial', sans-serif; line-height: 1.5; margin: 2cm; font-size: 12pt; }`+
+          "table { border-collapse: collapse; width: 100%; margin-top: 10px; }"+
+          "table, th, td { border: 1px solid black; padding: 6px; font-size: 11pt; font-family: 'Arial', sans-serif; }"+
+          "th { background-color: #f2f2f2; }"+
+          ".header-table { border: none !important; margin-bottom: 20px; }"+
+          ".header-table td { border: none !important; }"+
+          `@page { size: A4 ${orientation}; margin: 2cm; }`+
+          "</style></head><body>";
+    const footer = "</body></html>";
+    const sourceHTML = header + contentHtml + footer;
+    
+    const fileBlob = new Blob(['\ufeff' + sourceHTML], {
+      type: 'application/msword'
+    });
+    
+    const url = URL.createObjectURL(fileBlob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast(`File ${filename} berhasil diunduh!`);
+  };
+
+  const handleDownloadActiveTab = () => {
+    if (!generatedData) return;
+    
+    if (activeResultSubTab === 'soal') {
+      const printArea = document.getElementById('print-soal-view');
+      if (printArea) {
+        downloadFakeDocx(`Soal_${mapel.replace(/\s+/g, '_')}_Kelas_${kelas}.doc`, printArea.innerHTML, false);
+      }
+    } else if (activeResultSubTab === 'kisi') {
+      const printArea = document.getElementById('print-kisi-view');
+      if (printArea) {
+        downloadFakeDocx(`Kisi_Kisi_${mapel.replace(/\s+/g, '_')}_Kelas_${kelas}.doc`, printArea.innerHTML, true);
+      }
+    } else if (activeResultSubTab === 'kunci') {
+      const printArea = document.getElementById('print-kunci-view');
+      if (printArea) {
+        downloadFakeDocx(`Kunci_Jawaban_${mapel.replace(/\s+/g, '_')}_Kelas_${kelas}.doc`, printArea.innerHTML, false);
+      }
+    } else if (activeResultSubTab === 'rubrik') {
+      const printArea = document.getElementById('print-rubrik-view');
+      if (printArea) {
+        downloadFakeDocx(`Rubrik_Penilaian_${mapel.replace(/\s+/g, '_')}_Kelas_${kelas}.doc`, printArea.innerHTML, false);
+      }
+    } else {
+      showToast("Tab aktif tidak mendukung pengunduhan dokumen.", "error");
+    }
+  };
+
+  return (
+    <div className={`${darkMode ? 'dark bg-slate-950 text-slate-100' : 'bg-amber-50/30 text-slate-800'} min-h-screen transition-colors duration-200 font-sans pb-16`}>
+      
+      {/* HEADER BAR */}
+      <header className="sticky top-0 z-50 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-sm transition-colors duration-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+          <div className="flex items-center space-x-3">
+            <div className="bg-gradient-to-tr from-rose-500 to-amber-500 p-2.5 rounded-2xl shadow-md text-white">
+              <Sparkles className="h-6 w-6" />
+            </div>
+            <div>
+              <h1 className="text-xl font-black bg-gradient-to-r from-rose-500 via-amber-500 to-emerald-500 bg-clip-text text-transparent leading-none">
+                GESIT SD
+              </h1>
+              <p className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 tracking-wider uppercase mt-1">
+                Generator Soal Sumatif Interaktif SD • Kurikulum Merdeka
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center space-x-4">
+            <div className="hidden md:block text-right">
+              <span className="block text-[10px] text-slate-400 font-bold uppercase">Aplikasi Oleh:</span>
+              <span className="block text-xs font-bold text-amber-600 dark:text-amber-400">Fithriyah Mulyasari, M.Pd.</span>
+            </div>
+
+            <button
+              onClick={() => setActiveTab(activeTab === 'generator' ? 'bank' : 'generator')}
+              className="hidden sm:flex items-center space-x-1.5 px-3.5 py-2 text-sm font-semibold rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+            >
+              <History className="h-4 w-4" />
+              <span>Riwayat Soal</span>
+            </button>
+
+            <button
+              onClick={() => setDarkMode(!darkMode)}
+              className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition"
+              title="Ganti Tema"
+            >
+              {darkMode ? <Sun className="h-5 w-5 text-amber-400" /> : <Moon className="h-5 w-5 text-slate-600" />}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* MAIN CONTAINER */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
+        
+        {/* TOAST NOTIFICATIONS */}
+        {successMessage && (
+          <div className="fixed top-20 right-4 z-50 flex items-center space-x-2 bg-emerald-500 text-white px-4 py-3 rounded-2xl shadow-xl animate-bounce">
+            <CheckCircle2 className="h-5 w-5" />
+            <span className="font-semibold text-sm">{successMessage}</span>
+          </div>
+        )}
+        {errorMessage && (
+          <div className="fixed top-20 right-4 z-50 flex items-center space-x-2 bg-rose-500 text-white px-4 py-3 rounded-2xl shadow-xl animate-bounce">
+            <AlertCircle className="h-5 w-5" />
+            <span className="font-semibold text-sm">{errorMessage}</span>
+          </div>
+        )}
+
+        {/* TOP INTRO BANNER */}
+        <div className="mb-8 p-6 rounded-3xl bg-gradient-to-r from-rose-100 via-amber-100 to-emerald-100 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900 border border-white dark:border-slate-800 shadow-sm flex flex-col md:flex-row items-center justify-between gap-6">
+          <div className="space-y-2 text-center md:text-left">
+            <span className="inline-block px-3 py-1 text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-200/50 dark:bg-rose-950/40 rounded-full">
+              Khusus Guru SD Indonesia 🇮🇩
+            </span>
+            <h2 className="text-2xl font-black text-slate-800 dark:text-slate-100">
+              GESIT SD — Generator Soal Sumatif Interaktif SD
+            </h2>
+            <p className="text-slate-600 dark:text-slate-400 text-sm max-w-xl">
+              Membuat Lembar Soal profesional (A4 Portrait), Kisi-kisi (A4 Landscape), Kunci Jawaban, serta Rubrik penilaian sesuai regulasi & kaidah Kurikulum Merdeka.
+            </p>
+            <p className="text-xs text-slate-400 italic font-bold">Creator: Fithriyah Mulyasari, M.Pd.</p>
+          </div>
+        </div>
+
+        {/* SYSTEM CONFIGURATION TAB NAVIGATION */}
+        <div className="flex border-b border-slate-200 dark:border-slate-800 mb-8 overflow-x-auto">
+          <button
+            onClick={() => setActiveTab('generator')}
+            className={`flex items-center space-x-2 py-3 px-6 border-b-2 font-bold text-sm whitespace-nowrap transition-colors ${
+              activeTab === 'generator' 
+                ? 'border-amber-500 text-amber-600 dark:text-amber-400' 
+                : 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+            }`}
+          >
+            <Settings className="h-4 w-4" />
+            <span>Form Input & Pengaturan</span>
+          </button>
+          
+          <button
+            onClick={() => setActiveTab('school')}
+            className={`flex items-center space-x-2 py-3 px-6 border-b-2 font-bold text-sm whitespace-nowrap transition-colors ${
+              activeTab === 'school' 
+                ? 'border-amber-500 text-amber-600 dark:text-amber-400' 
+                : 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+            }`}
+          >
+            <Award className="h-4 w-4" />
+            <span>Identitas Sekolah & Guru</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('bank')}
+            className={`flex items-center space-x-2 py-3 px-6 border-b-2 font-bold text-sm whitespace-nowrap transition-colors ${
+              activeTab === 'bank' 
+                ? 'border-amber-500 text-amber-600 dark:text-amber-400' 
+                : 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+            }`}
+          >
+            <History className="h-4 w-4" />
+            <span>Riwayat & Bank Soal ({historyList.length})</span>
+          </button>
+        </div>
+
+        {/* TAB 1: GENERATOR & FORM INPUT */}
+        {activeTab === 'generator' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            
+            {/* LEFT: FORM INPUT & SETTINGS */}
+            <div className="lg:col-span-5 space-y-6">
+              
+              {/* CARD 1: INFORMASI SUMATIF */}
+              <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+                <div className="flex items-center space-x-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                  <span className="w-2.5 h-6 bg-rose-500 rounded-full"></span>
+                  <h3 className="font-extrabold text-base text-slate-800 dark:text-slate-200">1. Kurikulum & Sasaran</h3>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="col-span-2">
+                    <label className="block text-xs font-bold text-slate-400 dark:text-slate-500 uppercase mb-1.5">Jenis Sumatif</label>
+                    <select
+                      value={jenisSumatif}
+                      onChange={(e) => setJenisSumatif(e.target.value)}
+                      className="w-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2.5 text-sm font-semibold focus:outline-none"
+                    >
+                      <option>Sumatif Akhir Bab</option>
+                      <option>Sumatif Akhir Semester 1</option>
+                      <option>Sumatif Akhir Semester 2</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-400 dark:text-slate-500 uppercase mb-1.5">Kelas</label>
+                    <select
+                      value={kelas}
+                      onChange={(e) => setKelas(e.target.value)}
+                      className="w-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2.5 text-sm font-semibold focus:outline-none"
+                    >
+                      {KELAS_OPTIONS.map((k) => (
+                        <option key={k.value} value={k.value}>{k.label}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-400 dark:text-slate-500 uppercase mb-1.5">Mata Pelajaran</label>
+                    <select
+                      value={mapel}
+                      onChange={(e) => handleMapelChange(e.target.value)}
+                      className="w-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2.5 text-sm font-semibold focus:outline-none"
+                    >
+                      {MAPEL_OPTIONS.map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex justify-between items-center mb-1.5">
+                    <label className="block text-xs font-bold text-slate-400 dark:text-slate-500 uppercase">Tujuan Pembelajaran (TP)</label>
+                  </div>
+                  <textarea
+                    value={tujuanPembelajaran}
+                    onChange={(e) => setTujuanPembelajaran(e.target.value)}
+                    rows={4}
+                    placeholder="Tuliskan tujuan pembelajaran..."
+                    className="w-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2.5 text-sm font-semibold focus:outline-none resize-none"
+                  />
+                </div>
+              </div>
+
+              {/* CARD 2: PENGATURAN STRUKTUR SOAL */}
+              <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-5">
+                <div className="flex items-center space-x-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                  <span className="w-2.5 h-6 bg-amber-500 rounded-full"></span>
+                  <h3 className="font-extrabold text-base text-slate-800 dark:text-slate-200">2. Komposisi Butir Soal</h3>
+                </div>
+
+                <div className="space-y-3">
+                  <span className="block text-xs font-bold text-slate-400 dark:text-slate-500 uppercase">Jumlah Berdasarkan Bentuk Soal</span>
+                  
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="p-3 bg-rose-50/50 dark:bg-rose-950/20 rounded-2xl border border-rose-100/50 dark:border-rose-900/30 text-center">
+                      <span className="block text-xs font-bold text-rose-500 mb-1">Pilihan Ganda</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="20"
+                        value={numPG}
+                        onChange={(e) => setNumPG(Math.max(0, parseInt(e.target.value) || 0))}
+                        className="w-16 text-center bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-900/40 rounded-lg py-1 font-bold text-rose-600"
+                      />
+                    </div>
+
+                    <div className="p-3 bg-amber-50/50 dark:bg-amber-950/20 rounded-2xl border border-amber-100/50 dark:border-amber-900/30 text-center">
+                      <span className="block text-xs font-bold text-amber-500 mb-1">Isian Singkat</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="20"
+                        value={numIsian}
+                        onChange={(e) => setNumIsian(Math.max(0, parseInt(e.target.value) || 0))}
+                        className="w-16 text-center bg-white dark:bg-slate-800 border border-amber-200 dark:border-amber-900/40 rounded-lg py-1 font-bold text-amber-600"
+                      />
+                    </div>
+
+                    <div className="p-3 bg-emerald-50/50 dark:bg-emerald-950/20 rounded-2xl border border-emerald-100/50 dark:border-emerald-900/30 text-center">
+                      <span className="block text-xs font-bold text-emerald-500 mb-1">Uraian</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="20"
+                        value={numUraian}
+                        onChange={(e) => setNumUraian(Math.max(0, parseInt(e.target.value) || 0))}
+                        className="w-16 text-center bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-900/40 rounded-lg py-1 font-bold text-emerald-600"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Cognitive Levels */}
+                <div className="space-y-3 pt-2">
+                  <div className="flex justify-between items-center">
+                    <span className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase">Distribusi Level Kognitif</span>
+                    <span className="text-xs font-extrabold text-slate-500 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md">
+                      Total: {totalQuestions} Soal
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="bg-slate-50 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-200/50 dark:border-slate-800 text-center">
+                      <span className="block text-[11px] font-bold text-slate-500 dark:text-slate-400">LOTS</span>
+                      <span className="block text-lg font-black text-blue-500 mt-1">{lotsCount}</span>
+                    </div>
+                    <div className="bg-slate-50 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-200/50 dark:border-slate-800 text-center">
+                      <span className="block text-[11px] font-bold text-slate-500 dark:text-slate-400">MOTS</span>
+                      <span className="block text-lg font-black text-amber-500 mt-1">{motsCount}</span>
+                    </div>
+                    <div className="bg-slate-50 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-200/50 dark:border-slate-800 text-center">
+                      <span className="block text-[11px] font-bold text-slate-500 dark:text-slate-400">HOTS</span>
+                      <span className="block text-lg font-black text-rose-500 mt-1">{hotsCount}</span>
+                    </div>
+                  </div>
+
+                  {/* Visual Distribution Chart */}
+                  <div className="space-y-1 pt-1">
+                    <div className="flex h-3.5 rounded-full overflow-hidden shadow-inner">
+                      <div 
+                        style={{ width: `${totalQuestions > 0 ? (lotsCount / totalQuestions) * 100 : 33.3}%` }} 
+                        className="bg-blue-400 h-full transition-all" 
+                      />
+                      <div 
+                        style={{ width: `${totalQuestions > 0 ? (motsCount / totalQuestions) * 100 : 33.3}%` }} 
+                        className="bg-amber-400 h-full transition-all" 
+                      />
+                      <div 
+                        style={{ width: `${totalQuestions > 0 ? (hotsCount / totalQuestions) * 100 : 33.3}%` }} 
+                        className="bg-rose-400 h-full transition-all" 
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* GENERATE BUTTON */}
+                <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-4">
+                  <button
+                    onClick={handleGenerate}
+                    disabled={isGenerating || totalQuestions === 0}
+                    className="w-full bg-gradient-to-r from-rose-500 via-amber-500 to-emerald-500 hover:opacity-90 disabled:opacity-50 text-white font-black py-4 px-6 rounded-2xl shadow-lg hover:shadow-xl active:scale-[0.99] transition transform flex items-center justify-center space-x-2"
+                  >
+                    {isGenerating ? (
+                      <>
+                        <RefreshCw className="h-5 w-5 animate-spin" />
+                        <span>Menganalisis Kurikulum & Menulis ({generationProgress}%) ...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-5 w-5" />
+                        <span>BUAT SOAL SUMATIF SEKARANG</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+              </div>
+
+            </div>
+
+            {/* RIGHT: OUTPUT AREA (TAB PANEL) */}
+            <div className="lg:col-span-7">
+              
+              {/* IF EMPTY */}
+              {!generatedData && !isGenerating && (
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-12 rounded-3xl text-center space-y-5">
+                  <div className="w-20 h-20 bg-amber-50 dark:bg-slate-800/60 rounded-full flex items-center justify-center mx-auto text-amber-500 border border-amber-100">
+                    <FileText className="h-10 w-10" />
+                  </div>
+                  <div className="max-w-md mx-auto space-y-2">
+                    <h3 className="text-lg font-extrabold text-slate-800 dark:text-slate-200">Menunggu Formulir Input</h3>
+                    <p className="text-slate-500 dark:text-slate-400 text-sm">
+                      Silakan tentukan mata pelajaran, kelas, input beberapa poin Tujuan Pembelajaran (TP) di kolom kiri, lalu klik <strong>"BUAT SOAL SUMATIF SEKARANG"</strong>.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* IF GENERATING */}
+              {isGenerating && (
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-12 rounded-3xl space-y-6">
+                  <div className="space-y-3 text-center">
+                    <div className="inline-flex relative">
+                      <div className="w-16 h-16 rounded-full border-4 border-amber-200 border-t-amber-500 animate-spin"></div>
+                      <Sparkles className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-6 w-6 text-amber-500" />
+                    </div>
+                    <h3 className="text-lg font-black text-slate-800 dark:text-slate-200">Asisten AI Sedang Bekerja...</h3>
+                    <p className="text-slate-500 dark:text-slate-400 text-xs max-w-sm mx-auto leading-relaxed">
+                      AI sedang menyusun stimulus berbasis cerita, meramu kunci jawaban, menyusun tabel kisi-kisi, dan memastikan orisinalitas butir soal.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-xs font-bold text-slate-400">
+                      <span>Proses Penulisan</span>
+                      <span>{generationProgress}%</span>
+                    </div>
+                    <div className="w-full bg-slate-100 dark:bg-slate-800 h-2.5 rounded-full overflow-hidden">
+                      <div 
+                        style={{ width: `${generationProgress}%` }} 
+                        className="bg-gradient-to-r from-amber-400 to-rose-400 h-full transition-all duration-300"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* IF GENERATION COMPLETE: INTERACTIVE WORKSPACE */}
+              {generatedData && !isGenerating && (
+                <div className="space-y-6">
+                  
+                  {/* SUB-TABS SELECTOR FOR RESULTS */}
+                  <div className="bg-white dark:bg-slate-900 p-2 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap gap-1">
+                    <button
+                      onClick={() => setActiveResultSubTab('soal')}
+                      className={`flex-1 py-2 px-3 rounded-xl font-bold text-xs whitespace-nowrap transition-all flex items-center justify-center space-x-1.5 ${
+                        activeResultSubTab === 'soal'
+                          ? 'bg-rose-500 text-white shadow-md'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      <span>Lembar Soal (A4 Portrait)</span>
+                    </button>
+
+                    <button
+                      onClick={() => setActiveResultSubTab('kisi')}
+                      className={`flex-1 py-2 px-3 rounded-xl font-bold text-xs whitespace-nowrap transition-all flex items-center justify-center space-x-1.5 ${
+                        activeResultSubTab === 'kisi'
+                          ? 'bg-amber-500 text-white shadow-md'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <LayoutGrid className="h-3.5 w-3.5" />
+                      <span>Kisi-Kisi (A4 Landscape)</span>
+                    </button>
+
+                    <button
+                      onClick={() => setActiveResultSubTab('kunci')}
+                      className={`flex-1 py-2 px-3 rounded-xl font-bold text-xs whitespace-nowrap transition-all flex items-center justify-center space-x-1.5 ${
+                        activeResultSubTab === 'kunci'
+                          ? 'bg-emerald-500 text-white shadow-md'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>Kunci Jawaban</span>
+                    </button>
+
+                    <button
+                      onClick={() => setActiveResultSubTab('rubrik')}
+                      className={`flex-1 py-2 px-3 rounded-xl font-bold text-xs whitespace-nowrap transition-all flex items-center justify-center space-x-1.5 ${
+                        activeResultSubTab === 'rubrik'
+                          ? 'bg-blue-500 text-white shadow-md'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Award className="h-3.5 w-3.5" />
+                      <span>Rubrik Uraian</span>
+                    </button>
+
+                    <button
+                      onClick={() => setActiveResultSubTab('validasi')}
+                      className={`flex-1 py-2 px-3 rounded-xl font-bold text-xs whitespace-nowrap transition-all flex items-center justify-center space-x-1.5 ${
+                        activeResultSubTab === 'validasi'
+                          ? 'bg-purple-500 text-white shadow-md'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <FileCheck className="h-3.5 w-3.5" />
+                      <span>Validasi AI</span>
+                    </button>
+                  </div>
+
+                  {/* ACTION BAR: DOWNLOAD / PRINT / EXPORT */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 text-slate-100 p-4 rounded-3xl shadow-lg">
+                    <div className="flex items-center space-x-2">
+                      <Check className="h-4 w-4 text-emerald-400" />
+                      <span className="text-xs font-bold">Workspace Siap Diedit & Diekspor</span>
+                    </div>
+
+                    <div className="flex items-center space-x-2">
+                      <button
+                        onClick={handleDownloadActiveTab}
+                        className="flex items-center space-x-1.5 bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 rounded-xl font-extrabold text-xs transition"
+                        title="Unduh format docx kompatibel MS Word"
+                      >
+                        <Download className="h-3.5 w-3.5 text-blue-400" />
+                        <span>Unduh Word (.doc)</span>
+                      </button>
+
+                      <button
+                        onClick={() => triggerPrint(activeResultSubTab === 'kisi' ? 'landscape' : 'portrait')}
+                        className="flex items-center space-x-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 px-3 py-1.5 rounded-xl font-extrabold text-xs transition"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        <span>Cetak / PDF ({activeResultSubTab === 'kisi' ? 'Landscape' : 'Portrait'})</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* SUB-TAB CONTENTS */}
+                  
+                  {/* SUB-TAB: LEMBAR SOAL */}
+                  {activeResultSubTab === 'soal' && (
+                    <div className="space-y-6">
+                      
+                      <div className="bg-amber-100/50 border border-amber-200 dark:bg-slate-900/40 dark:border-slate-800 p-3.5 rounded-2xl flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center space-x-1">
+                          <Edit3 className="h-3.5 w-3.5 text-amber-500" />
+                          <span><strong>Tips:</strong> Klik langsung pada teks soal atau stimulus untuk mengedit manual.</span>
+                        </span>
+                      </div>
+
+                      {/* WORKSPACE PREVIEW (PORTRAIT A4, ARIAL, 2CM MARGIN) */}
+                      <div 
+                        id="print-soal-view" 
+                        style={{ 
+                          fontFamily: 'Arial, sans-serif', 
+                          fontSize: '12pt', 
+                          boxSizing: 'border-box'
+                        }}
+                        className="bg-white dark:bg-slate-900 p-[2cm] rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-8 text-slate-900 dark:text-slate-100 print:shadow-none print:border-none print:p-0"
+                      >
+                        
+                        {/* SCHOOL HEADER (KOP SURAT) */}
+                        <div className="flex items-center justify-between pb-4 border-b-4 border-double border-slate-800 dark:border-slate-700">
+                          {schoolIdentity.logoUrl ? (
+                            <img 
+                              src={schoolIdentity.logoUrl} 
+                              alt="Logo Sekolah" 
+                              style={{ width: '3cm', height: '3cm', objectFit: 'contain' }} 
+                            />
+                          ) : (
+                            <div style={{ width: '3cm', height: '3cm' }} className="bg-slate-100 dark:bg-slate-800 rounded-xl flex flex-col items-center justify-center text-[8px] text-center font-bold text-slate-400 border border-slate-300">
+                              <span>LOGO</span>
+                              <span>SEKOLAH</span>
+                              <span>(3x3 cm)</span>
+                            </div>
+                          )}
+                          <div className="text-center flex-1 px-4">
+                            <h2 className="text-base sm:text-lg font-bold uppercase tracking-tight leading-tight">{schoolIdentity.namaSekolah}</h2>
+                            <p className="text-xs font-bold text-slate-600 dark:text-slate-400">
+                              PENILAIAN SUMATIF KURIKULUM MERDEKA
+                            </p>
+                            <p className="text-[10px] font-bold text-slate-400 uppercase mt-0.5">
+                              Tahun Ajaran: {schoolIdentity.tahunAjaran}
+                            </p>
+                          </div>
+                          {/* Symmetrical placeholder for 3cm right spacing to balance Kop Surat */}
+                          <div style={{ width: '3cm' }} className="hidden sm:block opacity-0" />
+                        </div>
+
+                        {/* EXAM METADATA TABLE */}
+                        <div className="grid grid-cols-2 gap-x-8 gap-y-2 bg-slate-50 dark:bg-slate-800/40 p-4 rounded-2xl text-[11pt] font-semibold border border-slate-100 dark:border-slate-800">
+                          <div className="flex justify-between">
+                            <span className="text-slate-400 dark:text-slate-500">Mata Pelajaran:</span>
+                            <span className="text-slate-800 dark:text-slate-200">{mapel}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-400 dark:text-slate-500">Hari/Tanggal:</span>
+                            <span className="border-b border-slate-400 w-28 text-center">....................</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-400 dark:text-slate-500">Kelas:</span>
+                            <span className="text-slate-800 dark:text-slate-200">Kelas {kelas} SD</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-400 dark:text-slate-500">Nama Siswa:</span>
+                            <span className="border-b border-slate-400 w-28 text-center font-bold text-slate-700 dark:text-slate-300">....................</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-400 dark:text-slate-500">Asesmen:</span>
+                            <span className="text-slate-800 dark:text-slate-200">{jenisSumatif}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-400 dark:text-slate-500">Nomor Absen:</span>
+                            <span className="border-b border-slate-400 w-28 text-center">....................</span>
+                          </div>
+                        </div>
+
+                        {/* EXAM INSTRUCTIONS */}
+                        <div className="border-t border-b border-dashed border-slate-200 dark:border-slate-800 py-3 text-[10pt] leading-relaxed text-slate-500 dark:text-slate-400">
+                          <p className="font-bold text-slate-700 dark:text-slate-300 mb-1">PETUNJUK UMUM:</p>
+                          <ol className="list-decimal pl-4 space-y-0.5">
+                            <li>Berdoalah terlebih dahulu sebelum mulai mengerjakan soal.</li>
+                            <li>Tuliskan identitas nama dan nomor absen pada kolom yang tersedia.</li>
+                            <li>Bacalah stimulus teks cerita atau perhatikan deskripsi instruksi gambar dengan saksama sebelum menjawab pertanyaan.</li>
+                            <li>Gunakan bolpoin atau pensil dengan rapi untuk menuliskan jawaban.</li>
+                          </ol>
+                        </div>
+
+                        {/* DYNAMIC QUESTIONS LIST */}
+                        <div className="space-y-8">
+                          {generatedData.soalList.map((item, index) => (
+                            <div 
+                              key={item.id} 
+                              className="relative group border-b border-slate-100 dark:border-slate-800 pb-6 last:border-0"
+                            >
+                              
+                              {/* HOVER TOOLBAR FOR TEACHER ACTIONS - CLUTTER FREE */}
+                              <div className="absolute -top-3 right-0 hidden group-hover:flex items-center space-x-1.5 bg-slate-950 text-white p-1 rounded-xl shadow-lg print:hidden z-10">
+                                <button
+                                  onClick={() => handleRegenerateItem(item.id)}
+                                  className="p-1.5 hover:bg-slate-800 rounded-lg text-amber-400"
+                                  title="Ganti Soal"
+                                >
+                                  <RefreshCw className="h-4 w-4" />
+                                </button>
+                                <button
+                                  onClick={() => handleRegenerateStimulus(item.id)}
+                                  className="p-1.5 hover:bg-slate-800 rounded-lg text-blue-400"
+                                  title="Ganti Stimulus"
+                                >
+                                  <HelpCircle className="h-4 w-4" />
+                                </button>
+                                <button
+                                  onClick={() => handleDeleteQuestion(item.id)}
+                                  className="p-1.5 hover:bg-rose-900 rounded-lg text-rose-300"
+                                  title="Hapus Soal"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </div>
+
+                              {/* STIMULUS DISPLAY */}
+                              {item.stimulusText && (
+                                <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-100 dark:border-slate-800/60 mb-3 space-y-3">
+                                  <p 
+                                    contentEditable
+                                    suppressContentEditableWarning
+                                    onBlur={(e) => handleEditQuestion(item.id, 'stimulusText', e.target.innerText)}
+                                    className="text-[12pt] font-medium leading-relaxed text-slate-800 dark:text-slate-200 focus:outline-none"
+                                  >
+                                    {item.stimulusText}
+                                  </p>
+
+                                  {/* AUTO VISUAL IMAGE - Saran Gambar Penunjang Guru */}
+                                  {item.stimulusImagePlaceholder && (
+                                    <div className="rounded-xl p-4 bg-white dark:bg-slate-900 border-2 border-dashed border-slate-200 dark:border-slate-800 text-center max-w-lg mx-auto flex flex-col items-center justify-center space-y-2">
+                                      <div className="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500">
+                                        <FileCheck className="h-5 w-5" />
+                                      </div>
+                                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Saran Gambar Penunjang:</span>
+                                      <p 
+                                        contentEditable
+                                        suppressContentEditableWarning
+                                        onBlur={(e) => handleEditQuestion(item.id, 'stimulusImagePlaceholder', e.target.innerText)}
+                                        className="text-[11pt] font-semibold text-slate-600 dark:text-slate-300 italic focus:outline-none leading-relaxed"
+                                      >
+                                        "{item.stimulusImagePlaceholder}"
+                                      </p>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* QUESTION TEXT */}
+                              <div className="flex items-start space-x-2.5">
+                                <span className="font-bold text-[12pt] text-slate-800 dark:text-slate-100 mt-0.5">{item.nomor}.</span>
+                                <div className="flex-1 space-y-3">
+                                  <p 
+                                    contentEditable
+                                    suppressContentEditableWarning
+                                    onBlur={(e) => handleEditQuestion(item.id, 'pertanyaan', e.target.innerText)}
+                                    className="text-[12pt] font-bold text-slate-800 dark:text-slate-100 focus:outline-none leading-relaxed"
+                                  >
+                                    {item.pertanyaan}
+                                  </p>
+
+                                  {/* CHOICES FOR MULTIPLE CHOICE (PG) - VERTICALLY ORDERED WITHOUT DUPLICATE LETTERS */}
+                                  {item.jenis === 'PG' && item.pilihanJawaban && (
+                                    <div className="flex flex-col space-y-2.5 pl-3">
+                                      {item.pilihanJawaban.map((choice, choiceIdx) => {
+                                        const alphabet = String.fromCharCode(65 + choiceIdx);
+                                        return (
+                                          <div key={choiceIdx} className="flex items-start space-x-3">
+                                            <span className="w-6 h-6 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs font-bold text-slate-600 dark:text-slate-300 flex-shrink-0">
+                                              {alphabet}
+                                            </span>
+                                            <p
+                                              contentEditable
+                                              suppressContentEditableWarning
+                                              onBlur={(e) => handleEditPGChoice(item.id, choiceIdx, e.target.innerText)}
+                                              className="text-[12pt] text-slate-700 dark:text-slate-300 font-medium focus:outline-none focus:bg-amber-50 focus:px-1 rounded"
+                                            >
+                                              {sanitizeChoiceText(choice)}
+                                            </p>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+
+                                  {/* WRITING FIELDS FOR ISIAN & URAIAN */}
+                                  {item.jenis === 'ISIAN' && (
+                                    <div className="pt-2 pl-2">
+                                      <p className="text-[12pt] text-slate-400">Jawaban singkat: ..................................................................................................................</p>
+                                    </div>
+                                  )}
+
+                                  {item.jenis === 'URAIAN' && (
+                                    <div className="pt-4 space-y-3 pl-2">
+                                      <div className="border-b border-dotted border-slate-300 h-6"></div>
+                                      <div className="border-b border-dotted border-slate-300 h-6"></div>
+                                      <div className="border-b border-dotted border-slate-300 h-6"></div>
+                                    </div>
+                                  )}
+
+                                </div>
+                              </div>
+
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* SIGNATURE SECTIONS */}
+                        <div className="grid grid-cols-2 gap-8 pt-12 text-[11pt] font-bold border-t border-slate-200 dark:border-slate-800 text-center">
+                          <div>
+                            <p>Mengetahui,</p>
+                            <p>Kepala Sekolah</p>
+                            <div className="h-16"></div>
+                            <p className="underline">......................................................</p>
+                            <p className="text-slate-400">NIP. ...............................................</p>
+                          </div>
+                          <div>
+                            <p>Jakarta, .............................. 2026</p>
+                            <p>Guru Kelas / Mata Pelajaran</p>
+                            <div className="h-16"></div>
+                            <p className="underline">{schoolIdentity.namaGuru || '......................................................'}</p>
+                            <p className="text-slate-400">NIP. {schoolIdentity.nip || '...............................................'}</p>
+                          </div>
+                        </div>
+
+                      </div>
+                    </div>
+                  )}
+
+                  {/* SUB-TAB: KISI-KISI TABLE (LANDSCAPE, 2CM MARGIN, ARIAL 12PT) */}
+                  {activeResultSubTab === 'kisi' && (
+                    <div className="space-y-4">
+                      
+                      <div className="bg-amber-100/50 border border-amber-200 p-3.5 rounded-2xl flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-600 flex items-center space-x-1">
+                          <Info className="h-3.5 w-3.5 text-amber-500" />
+                          <span>Pilihan cetak otomatis memformat halaman menjadi Landscape A4 dengan huruf Arial 12pt.</span>
+                        </span>
+                      </div>
+
+                      <div 
+                        id="print-kisi-view" 
+                        style={{ 
+                          fontFamily: 'Arial, sans-serif', 
+                          fontSize: '12pt',
+                          boxSizing: 'border-box'
+                        }}
+                        className="bg-white p-[2cm] rounded-3xl border border-slate-200 shadow-sm overflow-x-auto text-slate-950"
+                      >
+                        <div className="text-center mb-6">
+                          <h3 className="text-lg font-bold uppercase">KISI-KISI PENULISAN SOAL SUMATIF</h3>
+                          <p className="text-xs font-bold text-slate-500">MAPEL: {mapel} | KELAS: {kelas} | ASESMEN: {jenisSumatif}</p>
+                        </div>
+
+                        <table className="w-full text-[11pt] border-collapse">
+                          <thead>
+                            <tr className="bg-slate-100 border-t-2 border-b-2 border-slate-800">
+                              <th className="p-2 border border-slate-300 text-center w-8">No</th>
+                              <th className="p-2 border border-slate-300 text-left">Tujuan Pembelajaran (TP)</th>
+                              <th className="p-2 border border-slate-300 text-left">Materi Pokok</th>
+                              <th className="p-2 border border-slate-300 text-left">Indikator Soal</th>
+                              <th className="p-2 border border-slate-300 text-center w-12">Level</th>
+                              <th className="p-2 border border-slate-300 text-center w-16">Bentuk</th>
+                              <th className="p-2 border border-slate-300 text-center w-12">Kunci</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {generatedData.soalList.map((item) => (
+                              <tr key={item.id} className="hover:bg-slate-50">
+                                <td className="p-2 border border-slate-300 text-center font-bold">{item.nomor}</td>
+                                <td className="p-2 border border-slate-300">{item.tujuanPembelajaran}</td>
+                                <td className="p-2 border border-slate-300 font-semibold">{item.materi || mapel}</td>
+                                <td className="p-2 border border-slate-300 italic">{item.indikatorSoal}</td>
+                                <td className="p-2 border border-slate-300 text-center font-bold text-rose-600">{item.levelKognitif}</td>
+                                <td className="p-2 border border-slate-300 text-center font-bold text-slate-500">{item.jenis}</td>
+                                <td className="p-2 border border-slate-300 text-center font-bold text-emerald-600">{item.kunciJawaban}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* SUB-TAB: KUNCI JAWABAN */}
+                  {activeResultSubTab === 'kunci' && (
+                    <div className="space-y-4">
+                      
+                      <div className="bg-amber-100/50 border border-amber-200 p-3.5 rounded-2xl flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-600 flex items-center space-x-1">
+                          <Info className="h-3.5 w-3.5 text-amber-500" />
+                          <span>Anda sekarang bisa mengunduh dokumen kunci jawaban ini ke MS Word.</span>
+                        </span>
+                      </div>
+
+                      <div 
+                        id="print-kunci-view"
+                        style={{ 
+                          fontFamily: 'Arial, sans-serif', 
+                          fontSize: '12pt',
+                          boxSizing: 'border-box'
+                        }}
+                        className="bg-white p-[2cm] rounded-3xl border border-slate-200 shadow-sm text-slate-950"
+                      >
+                        <div className="text-center mb-6 pb-4 border-b">
+                          <h3 className="text-lg font-bold uppercase">KUNCI JAWABAN DAN PEDOMAN ASESMEN SUMATIF</h3>
+                          <p className="text-xs font-bold text-slate-500">MAPEL: {mapel} | KELAS: {kelas} | ASESMEN: {jenisSumatif}</p>
+                        </div>
+
+                        <div className="space-y-6">
+                          {generatedData.soalList.map((item) => (
+                            <div key={item.id} className="pb-4 border-b last:border-0">
+                              <p className="text-xs font-bold text-slate-400 uppercase">{item.jenis} • Level {item.levelKognitif}</p>
+                              <p className="text-sm font-bold text-slate-800">{item.nomor}. {item.pertanyaan}</p>
+                              <div className="mt-2 p-2.5 bg-slate-50 border rounded-lg">
+                                <span className="text-xs text-emerald-600 font-bold block">Kunci Jawaban:</span>
+                                <p 
+                                  contentEditable
+                                  suppressContentEditableWarning
+                                  onBlur={(e) => handleEditQuestion(item.id, 'kunciJawaban', e.target.innerText)}
+                                  className="text-sm font-extrabold text-slate-900 focus:outline-none"
+                                >
+                                  {item.kunciJawaban}
+                                </p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* SUB-TAB: RUBRIK PENILAIAN */}
+                  {activeResultSubTab === 'rubrik' && (
+                    <div className="space-y-4">
+                      
+                      <div className="bg-amber-100/50 border border-amber-200 p-3.5 rounded-2xl flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-600 flex items-center space-x-1">
+                          <Info className="h-3.5 w-3.5 text-amber-500" />
+                          <span>Anda sekarang bisa mengunduh rubrik uraian lengkap ini ke MS Word.</span>
+                        </span>
+                      </div>
+
+                      <div 
+                        id="print-rubrik-view"
+                        style={{ 
+                          fontFamily: 'Arial, sans-serif', 
+                          fontSize: '12pt',
+                          boxSizing: 'border-box'
+                        }}
+                        className="bg-white p-[2cm] rounded-3xl border border-slate-200 shadow-sm text-slate-950"
+                      >
+                        <div className="text-center mb-6 pb-4 border-b">
+                          <h3 className="text-lg font-bold uppercase">RUBRIK PENILAIAN SOAL URAIAN</h3>
+                          <p className="text-xs font-bold text-slate-500">MAPEL: {mapel} | KELAS: {kelas} | ASESMEN: {jenisSumatif}</p>
+                        </div>
+
+                        <div className="space-y-6">
+                          {generatedData.soalList.filter(s => s.jenis === 'URAIAN').map((item) => (
+                            <div key={item.id} className="space-y-3 pb-6 border-b last:border-0">
+                              <div className="flex justify-between items-center">
+                                <span className="text-sm font-bold text-slate-900">Soal Uraian No. {item.nomor}</span>
+                                <span className="text-xs font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded">Skor Maks: {item.skorMaksimal}</span>
+                              </div>
+                              <p className="text-sm font-medium text-slate-700 italic">"{item.pertanyaan}"</p>
+
+                              <table className="w-full text-xs border-collapse">
+                                <thead>
+                                  <tr className="bg-slate-100">
+                                    <th className="p-2 border text-left">Kriteria & Indikator Jawaban Siswa</th>
+                                    <th className="p-2 border text-center w-20">Skor</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {item.rubrikPenilaian && item.rubrikPenilaian.map((rub, rubIdx) => (
+                                    <tr key={rubIdx}>
+                                      <td className="p-2 border">
+                                        <p 
+                                          contentEditable
+                                          suppressContentEditableWarning
+                                          onBlur={(e) => handleEditRubrik(item.id, rubIdx, 'kriteria', e.target.innerText)}
+                                          className="focus:outline-none"
+                                        >
+                                          {rub.kriteria}
+                                        </p>
+                                      </td>
+                                      <td className="p-2 border text-center">
+                                        <input
+                                          type="number"
+                                          value={rub.skor}
+                                          onChange={(e) => handleEditRubrik(item.id, rubIdx, 'skor', e.target.value)}
+                                          className="w-12 text-center bg-transparent focus:outline-none font-bold text-slate-900"
+                                        />
+                                      </td>
+                                    </tr>
+                                  ))}
+                                  {!item.rubrikPenilaian && (
+                                    <tr>
+                                      <td className="p-2 border">Jawaban lengkap, runut, dan benar secara substansi.</td>
+                                      <td className="p-2 border text-center font-bold">{item.skorMaksimal}</td>
+                                    </tr>
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                          ))}
+
+                          {generatedData.soalList.filter(s => s.jenis === 'URAIAN').length === 0 && (
+                            <div className="text-center p-6 text-slate-400">
+                              Tidak ada butir soal Uraian pada ujian ini.
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* SUB-TAB: VALIDASI KUALITAS AI */}
+                  {activeResultSubTab === 'validasi' && (
+                    <div className="bg-white dark:bg-slate-900 p-8 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-6">
+                      <div className="flex items-center space-x-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+                        <FileCheck className="h-5 w-5 text-purple-500" />
+                        <h3 className="text-lg font-extrabold text-slate-800 dark:text-slate-100">Laporan Validasi Kualitas Instrumen</h3>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="p-4 bg-purple-50/50 dark:bg-purple-950/10 border border-purple-100 dark:border-purple-900/30 rounded-2xl space-y-1.5">
+                          <span className="text-xs font-bold text-purple-600 dark:text-purple-400 uppercase">Kesesuaian Kurikulum Merdeka</span>
+                          <p className="text-sm font-medium text-slate-600 dark:text-slate-300">{generatedData.validasiKualitas?.kesesuaianKurikulum || "Sesuai standar."}</p>
+                        </div>
+
+                        <div className="p-4 bg-blue-50/50 dark:bg-blue-950/10 border border-blue-100 dark:border-blue-900/30 rounded-2xl space-y-1.5">
+                          <span className="text-xs font-bold text-blue-600 dark:text-blue-400 uppercase">Keterbacaan & Bahasa Siswa SD</span>
+                          <p className="text-sm font-medium text-slate-600 dark:text-slate-300">{generatedData.validasiKualitas?.keterbacaanBahasa || "Mudah dipahami."}</p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                </div>
+              )}
+
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: IDENTITAS SEKOLAH & GURU */}
+        {activeTab === 'school' && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 sm:p-12 rounded-3xl max-w-2xl mx-auto space-y-6">
+            <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
+              <h3 className="text-xl font-extrabold text-slate-800 dark:text-slate-100">Kustomisasi Identitas Cetak</h3>
+              <p className="text-slate-500 text-xs mt-1">Identitas berikut akan masuk otomatis sebagai Kop Surat dan tanda tangan lembar soal.</p>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-400 uppercase mb-1.5">Nama Sekolah SD</label>
+                <input
+                  type="text"
+                  value={schoolIdentity.namaSekolah}
+                  onChange={(e) => setSchoolIdentity({ ...schoolIdentity, namaSekolah: e.target.value })}
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-800 dark:text-slate-200 focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-400 uppercase mb-1.5">Nama Guru Kelas</label>
+                  <input
+                    type="text"
+                    value={schoolIdentity.namaGuru}
+                    onChange={(e) => setSchoolIdentity({ ...schoolIdentity, namaGuru: e.target.value })}
+                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-800 dark:text-slate-200 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-400 uppercase mb-1.5">NIP Guru</label>
+                  <input
+                    type="text"
+                    value={schoolIdentity.nip}
+                    onChange={(e) => setSchoolIdentity({ ...schoolIdentity, nip: e.target.value })}
+                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-800 dark:text-slate-200 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-400 uppercase mb-1.5">Tahun Ajaran</label>
+                  <input
+                    type="text"
+                    value={schoolIdentity.tahunAjaran}
+                    onChange={(e) => setSchoolIdentity({ ...schoolIdentity, tahunAjaran: e.target.value })}
+                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-800 dark:text-slate-200 focus:outline-none"
+                  />
+                </div>
+                
+                {/* LOGO SEKOLAH UPLOAD AREA */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-400 uppercase mb-1.5">Logo Sekolah (Opsional)</label>
+                  <div className="flex items-center space-x-2">
+                    <button
+                      onClick={() => fileInputRef.current.click()}
+                      className="flex items-center space-x-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 px-4 py-2.5 rounded-xl font-bold text-xs border border-dashed border-slate-300 dark:border-slate-600 transition"
+                    >
+                      <Upload className="h-4 w-4" />
+                      <span>{schoolIdentity.logoUrl ? "Ganti Logo" : "Unggah PNG"}</span>
+                    </button>
+                    <input
+                      type="file"
+                      ref={fileInputRef}
+                      onChange={handleLogoUpload}
+                      accept="image/*"
+                      className="hidden"
+                    />
+                    {schoolIdentity.logoUrl && (
+                      <span className="text-[10px] text-emerald-500 font-bold bg-emerald-50 dark:bg-emerald-950/40 px-2 py-1 rounded-full">Telah diunggah!</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-6 border-t border-slate-100 dark:border-slate-800 flex justify-end">
+              <button
+                onClick={() => {
+                  setActiveTab('generator');
+                  showToast("Identitas sekolah berhasil diperbarui!");
+                }}
+                className="bg-amber-500 hover:bg-amber-600 text-slate-950 px-6 py-2.5 rounded-xl font-bold text-xs shadow transition"
+              >
+                Simpan & Kembali ke Lembar Kerja
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: RIWAYAT & BANK SOAL */}
+        {activeTab === 'bank' && (
+          <div className="space-y-6 max-w-4xl mx-auto">
+            <div className="flex justify-between items-center border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div>
+                <h3 className="text-xl font-extrabold text-slate-800 dark:text-slate-100 font-sans">Bank Riwayat Penyusunan</h3>
+                <p className="text-slate-500 text-xs">Menyimpan otomatis 15 penyusunan terakhir di memori browser lokal Anda.</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {historyList.map((item) => (
+                <div
+                  key={item.id}
+                  onClick={() => loadHistoryItem(item)}
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 rounded-3xl hover:border-amber-400 dark:hover:border-amber-500/80 cursor-pointer shadow-sm hover:shadow-md transition duration-200 space-y-4 group relative"
+                >
+                  <button
+                    onClick={(e) => deleteHistoryItem(item.id, e)}
+                    className="absolute top-4 right-4 text-slate-300 hover:text-rose-500 p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/20 transition"
+                    title="Hapus riwayat ini"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+
+                  <div className="space-y-1">
+                    <span className="inline-block text-[10px] font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-0.5 rounded-full mb-1">
+                      {item.meta.jenisSumatif}
+                    </span>
+                    <h4 className="font-extrabold text-sm text-slate-800 dark:text-slate-100 group-hover:text-amber-500 transition">
+                      {item.meta.mapel} • Kelas {item.meta.kelas}
+                    </h4>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+      </main>
+    </div>
+  );
+}
